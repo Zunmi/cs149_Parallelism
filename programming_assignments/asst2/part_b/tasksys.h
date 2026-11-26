@@ -2,6 +2,14 @@
 #define _TASKSYS_H
 
 #include "itasksys.h"
+// needed library
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 /*
  * TaskSystemSerial: This class is the student's implementation of a
@@ -59,7 +67,8 @@ class TaskSystemParallelThreadPoolSpinning: public ITaskSystem {
  * a thread pool. See definition of ITaskSystem in
  * itasksys.h for documentation of the ITaskSystem interface.
  */
-class TaskSystemParallelThreadPoolSleeping: public ITaskSystem {
+class TaskSystemParallelThreadPoolSleeping: public ITaskSystem 
+{
     public:
         TaskSystemParallelThreadPoolSleeping(int num_threads);
         ~TaskSystemParallelThreadPoolSleeping();
@@ -68,6 +77,45 @@ class TaskSystemParallelThreadPoolSleeping: public ITaskSystem {
         TaskID runAsyncWithDeps(IRunnable* runnable, int num_total_tasks,
                                 const std::vector<TaskID>& deps);
         void sync();
+    
+    private:
+        struct TaskLaunch
+        {
+            TaskID id;
+            IRunnable* runnable;
+            int num_total_tasks;
+
+            std::atomic<int> next_task;
+            std::atomic<int> remaining_tasks;
+
+            int remaining_dependencies;
+            bool completed;
+            std::vector<TaskLaunch*> dependents;
+
+            TaskLaunch(TaskID id, IRunnable* runnable, int num_total_tasks, int remaining_dependencies)
+                : id(id), runnable(runnable), num_total_tasks(num_total_tasks), next_task(0), remaining_tasks(num_total_tasks),
+                  remaining_dependencies(remaining_dependencies), completed(false) {}
+            
+        };
+
+        int num_threads_;
+        std::vector<std::thread> workers_;
+
+        std::mutex mutex_;
+        std::condition_variable work_cv_;
+        std::condition_variable done_cv_;
+
+        std::deque<TaskLaunch*> ready_queue_;
+        std::vector<std::unique_ptr<TaskLaunch>> launches_;
+        
+        TaskID next_launch_id_;
+        int completed_launches_;
+        bool shutdown_;
+
+        void workerLoop();
+        void enqueueReadyLocked(TaskLaunch* launch);
+        void finishLaunchLocked(TaskLaunch* launch);
+
 };
 
 #endif

@@ -3,6 +3,13 @@
 
 #include "itasksys.h"
 
+//needed library
+#include <atomic>
+#include <thread>
+#include <vector>
+#include <condition_variable>
+#include <mutex>
+
 /*
  * TaskSystemSerial: This class is the student's implementation of a
  * serial task execution engine.  See definition of ITaskSystem in
@@ -34,6 +41,8 @@ class TaskSystemParallelSpawn: public ITaskSystem {
         TaskID runAsyncWithDeps(IRunnable* runnable, int num_total_tasks,
                                 const std::vector<TaskID>& deps);
         void sync();
+    private:
+        int num_threads_;
 };
 
 /*
@@ -51,6 +60,16 @@ class TaskSystemParallelThreadPoolSpinning: public ITaskSystem {
         TaskID runAsyncWithDeps(IRunnable* runnable, int num_total_tasks,
                                 const std::vector<TaskID>& deps);
         void sync();
+    private:
+        int num_threads_;
+        std::vector<std::thread> workers_;
+        std::atomic<int> run_id_;
+        std::atomic<int> completed_workers_;
+        std::atomic<bool> shutdown_;
+        IRunnable* runnable_;
+        int num_total_tasks_;
+
+        void workerLoop(int worker_id);
 };
 
 /*
@@ -68,6 +87,22 @@ class TaskSystemParallelThreadPoolSleeping: public ITaskSystem {
         TaskID runAsyncWithDeps(IRunnable* runnable, int num_total_tasks,
                                 const std::vector<TaskID>& deps);
         void sync();
+    private:
+        int num_threads_;
+        std::vector<std::thread> workers_;
+
+        std::mutex mutex_;
+        std::condition_variable work_cv_;
+        std::condition_variable done_cv_;
+
+        int run_id_;
+        int completed_workers_;
+        bool shutdown_;
+
+        IRunnable* runnable_;
+        int num_total_tasks_;
+    
+        void workerLoop(int worker_id);
 };
 
 #endif

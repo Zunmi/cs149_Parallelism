@@ -60,57 +60,61 @@ typedef struct {
 /*
  * Implement your task here
 */
-class YourTask : public IRunnable {
+class CoverageTask : public IRunnable {
     public:
-        YourTask() {}
-        ~YourTask() {}
-        void runTask(int task_id, int num_total_tasks) {}
+        int* output_;
+
+        CoverageTask(int* output) : output_(output) {}
+
+        ~CoverageTask() {}
+
+        void runTask(int task_id, int num_total_tasks) 
+        {
+            output_[task_id] = task_id * task_id;
+        }
 };
 /*
  * Implement your test here. Call this function from a wrapper that passes in
  * do_async and num_elements. See `simpleTest`, `simpleTestSync`, and
  * `simpleTestAsync` as an example.
  */
-TestResults yourTest(ITaskSystem* t, bool do_async, int num_elements, int num_bulk_task_launches) {
+TestResults customCoverageTest(ITaskSystem* t)
+ {
+    const int num_tasks = 37;
     // TODO: initialize your input and output buffers
-    int* output = new int[num_elements];
+    int* output = new int[num_tasks];
 
-    // TODO: instantiate your bulk task launches
 
-    // Run the test
-    double start_time = CycleTimer::currentSeconds();
-    if (do_async) {
-        // TODO:
-        // initialize dependency vector
-        // make calls to t->runAsyncWithDeps and push TaskID to dependency vector
-        // t->sync() at end
-    } else {
-        // TODO: make calls to t->run
+    for (int i = 0; i < num_tasks; i++) {
+        output[i] = -1;
     }
+
+    CoverageTask task(output);
+    // Run the test
+
+    double start_time = CycleTimer::currentSeconds();
+
+    t->run(&task, num_tasks);
+
     double end_time = CycleTimer::currentSeconds();
 
-    // Correctness validation
-    TestResults results;
-    results.passed = true;
+    TestResults result;
+    result.passed = true;
 
-    for (int i=0; i<num_elements; i++) {
-        int value = 0; // TODO: initialize value
-        for (int j=0; j<num_bulk_task_launches; j++) {
-            // TODO: update value as expected
-        }
-
-        int expected = value;
-        if (output[i] != expected) {
-            results.passed = false;
-            printf("%d: %d expected=%d\n", i, output[i], expected);
+    for (int i = 0; i < num_tasks; i++) {
+        if (output[i] != i * i) {
+            result.passed = false;
+            printf("%d: %d expected=%d\n", i, output[i], i * i);
             break;
         }
     }
-    results.time = end_time - start_time;
 
-    delete [] output;
+    result.time = end_time - start_time;
 
-    return results;
+    delete[] output;
+
+    return result;
+
 }
 
 /*
