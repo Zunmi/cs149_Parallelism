@@ -1,0 +1,695 @@
+\documentclass[letterpaper,12pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{listings}
+\usepackage{pdfpages}
+
+\pagestyle{empty}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible}
+
+% Keep the diagrams, code and original page numbers from the handout.
+\newcommand{\handout}[1]{%
+  \includepdf[pages={#1},fitpaper=true,noautoscale=true,pagecommand={}]{written_asst2.pdf}%
+}
+\newenvironment{answer}{\par}{\par\medskip}
+
+\begin{document}
+
+\handout{1-2}
+\section*{Problem 1: Answers}
+\noindent Original handout: pages 1--2.\par
+
+\subsection*{A}
+\begin{answer}
+Count one floating-point operation as one unit of work. On one core, the
+five loops take $(5+4+1+1+4)N=15N$ units of time. The maximum scan takes
+$N$ of those units. Each iteration reads the running maximum written by
+the preceding iteration, and the given code executes this loop sequentially.
+
+The other four loops account for $14N$ units of work. With $p$ cores and
+perfect parallelization, the ideal running time and speedup are
+\[
+  T_p=N+\frac{14N}{p},
+  \qquad S_p=\frac{15N}{N+14N/p}=\frac{15}{1+14/p}.
+\]
+Even with infinitely many cores, the sequential scan still takes $N$ time
+units, so $\lim_{p\to\infty}S_p=15$. A $20\times$ speedup is therefore
+impossible with the given code.
+\end{answer}
+
+\clearpage
+\subsection*{B}
+\begin{answer}
+Assume that \texttt{e} and \texttt{maxValue} are the required results and
+that \texttt{b}, \texttt{c}, and \texttt{d} are temporary arrays.
+First find the maximum. Each core processes one block and contributes
+one local maximum. The implicit join makes the final maximum available
+for every division in the second pass.
+
+\begin{lstlisting}[language=C++]
+float maxValue = 0.0f;
+const int block = N / 10;  // N = 1,000,000,000
+parallel_for (int t = 0; t < 10; ++t) {
+    float localMax = 0.0f;
+    for (int i = t * block; i < (t + 1) * block; ++i) {
+        float x = a[i];
+        localMax = max(localMax, f2(x, f1(x)));
+    }
+    atomicMax(&maxValue, localMax);
+}
+parallel_for (int i = 0; i < N; ++i) {
+    float x = a[i];
+    float ci = f2(x, f1(x));
+    e[i] = f3(ci / maxValue);
+}
+\end{lstlisting}
+
+The ten cores together sustain 10 GFLOP/s, and together share 4 GB/s
+of memory bandwidth. With $N=10^9$, the ideal time for each pass is
+the larger of its compute time and its memory-transfer time.
+
+\begin{center}
+\begin{tabular}{lccc}
+  Pass & FLOPs/element & Bytes/element & Time (s) \\
+  \hline
+  Find maximum & $5+4+1=10$ & 4 (read \texttt{a}) &
+    $\max(10/10,4/4)=1$ \\
+  Produce \texttt{e} & $5+4+1+4=14$ & 8 (read \texttt{a}, write \texttt{e}) &
+    $\max(14/10,8/4)=2$ \\
+\end{tabular}
+\end{center}
+
+The first pass saturates both resources. The second is bandwidth bound,
+so recomputing \texttt{ci} fits within its two seconds of memory traffic.
+Saving \texttt{c} to memory would add a 4 GB write in the first pass and
+raise the total to 4 seconds. The two-pass time is
+$\boxed{T \approx 1+2=3\ \mathrm{s}}$.
+
+\medskip
+\noindent\textbf{Why this is optimal to leading order.}
+For general helper functions, two inputs that differ only at the last
+unread element can have different maxima and different outputs at every
+earlier index. Finding the maximum therefore requires $4N$ bytes of reads
+in the worst case. Once it is known, each output still needs its own
+numerator. At most $K$ independent float values fit on chip (65,536 in the
+cache, plus registers). The other $N-K$ values must be read from memory,
+either as inputs or as saved intermediates. Writing the final output
+array costs another $4N$ bytes. The traffic bound is
+\[
+  Q \ge 4N+4(N-K)+4N = 12N-4K \quad\text{bytes}.
+\]
+Our two passes transfer $12N$ bytes before cache reuse and take 3 seconds
+in the ideal model. The gap is at most $4K$ bytes to this precision,
+so the coefficient of $N$ attains the lower bound.
+\end{answer}
+
+\clearpage
+
+\handout{3-4}
+\section*{Problem 2: Answers}
+\noindent Original handout: pages 3--4.\par
+
+\subsection*{A}
+\begin{answer}
+For a full gang of eight, use the input
+\[
+  [-1,-1,-1,-1,-1,-1,1,10].
+\]
+Repeat this pattern for longer arrays of length divisible by eight. The
+inner test reads the original input, so 1 takes the subtraction branch
+and 10 takes the multiply-and-add branch.
+
+\begin{center}
+\begin{tabular}{lrr}
+  Arithmetic step & SIMD instructions & Active lanes per instruction \\
+  \hline
+  Double positive values & 1 & 2 \\
+  Subtract 6 & 1 & 1 \\
+  Square, then add & 2 & 1 \\
+  Negate nonpositive values & 1 & 6 \\
+\end{tabular}
+\end{center}
+
+The gang issues five arithmetic instructions with eight lane slots each.
+Counting the multiply and add separately as specified gives
+\[
+  U=\frac{2+1+2\cdot1+6}{5\cdot8}
+    =\boxed{\frac{11}{40}=27.5\%}.
+\]
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+The block contains $1024/32=32$ full warps. Every thread visits one
+internal node at each depth from 0 through 9, so all 32 lanes execute
+the same \texttt{max} instruction on each of ten iterations. Arithmetic
+SIMD utilization is therefore $\boxed{100\%}$, even when the lanes read
+different nodes.
+
+For example, assume 8-byte pointers and let \texttt{base} be the byte
+address of each lane's current node. The left and right pointer fields
+are at offsets 0 and 8. Each lane can select its field by computing
+\begin{lstlisting}
+offset = 8 * (1 - x);
+addr = base + offset;
+\end{lstlisting}
+With $x=1$ a lane reads the left pointer, and with $x=0$ it reads the
+right pointer. All 32 lanes execute the same address calculation and
+load from their respective addresses, giving $32/32=100\%$ utilization
+for this implementation.
+\end{answer}
+
+\clearpage
+
+\handout{5-6}
+\section*{Problem 3: Answers}
+\noindent Original handout: pages 5--6.\par
+
+\subsection*{A}
+\begin{answer}
+All four threads acquire the same lock for every histogram update.
+Even if one thread increments \texttt{bins[2]} and another increments
+\texttt{bins[7]}, only one can update its bin at a time. The input scan
+is evenly divided, but the lock serializes the increments and adds a
+lock acquisition and release for each element. With so little work per
+element, contention and synchronization can dominate the running time.
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+Give each thread its own row of ten counters. After counting, split
+the output bins among the threads and sum the columns.
+
+\begin{lstlisting}[language=C++]
+int partial[NUM_THREADS][10];  // Shared, one row per thread.
+
+void run(int threadId) {
+    const long long n = N;
+    const int start = n * threadId / NUM_THREADS;
+    const int end = n * (threadId + 1) / NUM_THREADS;
+
+    for (int b = 0; b < 10; ++b)
+        partial[threadId][b] = 0;
+    for (int i = start; i < end; ++i) {
+        int b = std::min(data[i] / 10, 9);  // Include 100 in the last bin.
+        ++partial[threadId][b];
+    }
+
+    barrier();
+
+    for (int b = threadId; b < 10; b += NUM_THREADS) {
+        int total = 0;
+        for (int t = 0; t < NUM_THREADS; ++t)
+            total += partial[t][b];
+        bins[b] = total;
+    }
+}
+\end{lstlisting}
+
+During the scan, each thread writes only its own row. The barrier makes
+all four completed rows visible before any thread reads another row.
+Each output bin then has exactly one writer. For example, thread 0
+sums columns 0, 4, and 8, writing one total per column. The four input
+blocks differ in size by at most one element, and each thread merges
+only two or three bins.
+\end{answer}
+
+\clearpage
+
+\handout{7-9}
+\section*{Problem 4: Answers}
+\noindent Original handout: pages 7--9.\par
+
+\subsection*{A}
+\begin{answer}
+Assume each vertex has at least one outgoing edge, as in the reference
+average. Use \texttt{edgeStarts[v]} as the destination index for a
+\texttt{true} flag from vertex \texttt{v}.
+
+\begin{lstlisting}[language=C++]
+bool flags[NUM_VERTS];
+bool segmentStarts[NUM_EDGES] = {};
+allOnes(flags, NUM_VERTS);
+scatter(flags, edgeStarts, segmentStarts, NUM_VERTS);
+\end{lstlisting}
+
+In the example, \texttt{scatter} writes ones at indices 0, 3, 5, and 7,
+giving \texttt{[1,0,0,1,0,1,0,1]}. Its last argument is \texttt{NUM\_VERTS}
+because there is one input flag per vertex. The extra entry
+\texttt{edgeStarts[NUM\_VERTS]} marks the end of the edge array and is
+excluded from the scatter.
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+First gather the destination vertex's value for each edge. Then scan
+those values using the segment flags from part A. The inclusive sum at
+the last edge of vertex $v$ equals the sum over all its outgoing edges.
+
+\begin{lstlisting}[language=C++]
+int previousIndex(int end) { return end - 1; }
+
+float neighborValues[NUM_EDGES], prefix[NUM_EDGES];
+int ends[NUM_VERTS], lastEdge[NUM_VERTS];
+float vertSums[NUM_VERTS];
+
+gather(vertValues, edges, neighborValues, NUM_EDGES);
+segmentedScan(neighborValues, segmentStarts, prefix, NUM_EDGES);
+shiftLeft(edgeStarts, ends, NUM_VERTS + 1);
+lastEdge = map(previousIndex, ends);
+gather(prefix, lastEdge, vertSums, NUM_VERTS);
+\end{lstlisting}
+
+The shift gives \texttt{ends[v] = edgeStarts[v+1]}, the first index
+past vertex $v$'s segment. Subtracting one gives the last edge. In the
+example these indices are \texttt{[2,4,6,7]}, so the final gather
+returns \texttt{vertSums = [12.3,5.7,7.3,5.0]}.
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+Reuse \texttt{ends[v] = edgeStarts[v+1]} from part B. Element-wise
+subtraction \texttt{outDegree = ends - edgeStarts} counts the edges in
+each vertex's range, giving \texttt{[3,2,2,1]}. Element-wise division
+\texttt{newVertValues = vertSums / outDegree} gives
+\texttt{[4.1,2.85,3.65,5.0]}.
+\end{answer}
+
+\clearpage
+
+\handout{10-11}
+\section*{Problem 5: Answers}
+\noindent Original handout: pages 10--11.\par
+
+\subsection*{A}
+\begin{answer}
+Only thread 0 can update a particle with index $k<N/2$. If $k=i$,
+thread 0 owns that outer iteration. If $k=j$, then $i<j=k<N/2$,
+so thread 0 owns that iteration as well. Keep the original loop bounds
+and lock only the updates to particles in the upper half.
+
+\begin{lstlisting}[language=C++]
+for (int i = start; i < end; ++i) {
+    for (int j = i + 1; j < N; ++j) {
+        float force = gravity(i, j);
+
+        if (i >= N/2) lock(particles[i].l);
+        particles[i].force += force;
+        if (i >= N/2) unlock(particles[i].l);
+
+        if (j >= N/2) lock(particles[j].l);
+        particles[j].force += force;
+        if (j >= N/2) unlock(particles[j].l);
+    }
+}
+\end{lstlisting}
+
+Each particle receives exactly $N-1$ updates, one from its interaction
+with every other particle. Originally all $N(N-1)$ updates took a
+lock/unlock pair. With the given two equal halves, only the $N/2$ upper
+particles need locks, giving $(N/2)(N-1)$ pairs, exactly half as many.
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+The contiguous split leaves the cores with unequal work. Iteration $i$
+makes $N-1-i$ calls to \texttt{gravity}. For $N=8$, thread 0 gets
+$7+6+5+4=22$ calls and thread 1 gets $3+2+1+0=6$. For large $N$ the
+split approaches 75\% versus 25\%, so one core finishes early.
+
+Assign each group of four consecutive outer iterations to threads
+0, 1, 1, 0, in that order. If the first iteration costs $k$ calls,
+thread 0 gets $k+(k-3)$ and thread 1 gets $(k-1)+(k-2)$, both $2k-3$.
+For $N=8$ each gets 14 calls.
+\begin{lstlisting}
+offsets = (0, 3) if threadId == 0 else (1, 2)
+for base in range(0, N, 4):
+    for offset in offsets:
+        i = base + offset
+        if i >= N: continue
+        for j in range(i + 1, N):
+            force = gravity(i, j)
+            with particles[i].l: particles[i].force += force
+            with particles[j].l: particles[j].force += force
+\end{lstlisting}
+\end{answer}
+
+\clearpage
+
+\handout{12}
+\section*{Practice Problem 1: Answers}
+\noindent Original handout: page 12.\par
+
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{13-14}
+\section*{Practice Problem 2: Answers}
+\noindent Original handout: pages 13--14.\par
+
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{15-16}
+\section*{Practice Problem 3: Answers}
+\noindent Original handout: pages 15--16.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{D}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{17-18}
+\section*{Practice Problem 4: Answers}
+\noindent Original handout: pages 17--18.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{19-20}
+\section*{Practice Problem 5: Answers}
+\noindent Original handout: pages 19--20.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{21-22}
+\section*{Practice Problem 6: Answers}
+\noindent Original handout: pages 21--22.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{23-24}
+\section*{Practice Problem 7: Answers}
+\noindent Original handout: pages 23--24.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{25-27}
+\section*{Practice Problem 8: Answers}
+\noindent Original handout: pages 25--27.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{D}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{E}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{F}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{G}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{28-30}
+\section*{Practice Problem 9: Answers}
+\noindent Original handout: pages 28--30.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{D}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{E}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{F}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{G}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{31}
+\section*{Practice Problem 10: Answers}
+\noindent Original handout: page 31.\par
+
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{32}
+\section*{Practice Problem 11: Answers}
+\noindent Original handout: page 32.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{33-35}
+\section*{Practice Problem 12: Answers}
+\noindent Original handout: pages 33--35.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{36-37}
+\section*{Practice Problem 13: Answers}
+\noindent Original handout: pages 36--37.\par
+
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{38-39}
+\section*{Problem 6: Answers}
+\noindent Original handout: pages 38--39.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\handout{40-43}
+\section*{Practice Problem 14: Answers}
+\noindent Original handout: pages 40--43.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{D}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{E}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\subsection*{F}
+\begin{answer}
+  % Write your answer here.
+  \vspace{1cm}
+\end{answer}
+
+\clearpage
+
+\end{document}
