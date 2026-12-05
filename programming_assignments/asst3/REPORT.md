@@ -1,0 +1,41 @@
+# CS149 Assignment 3
+
+## Part 1. CUDA SAXPY
+
+The local experiment used an NVIDIA A100-SXM4-80GB (108 SMs, compute capability 8.0) and an Intel Xeon Gold 6330. Both implementations computed `result[i] = 2 * x[i] + y[i]` for 100,000,000 floats with `x[i] = y[i] = i % 10`. The GPU executable used CUDA 13.0 with `-O3 -m64 -arch=sm_80` and ran as `./cudaSaxpy -n 100000000`. The CPU baseline used the serial loop from Assignment 1, compiled with `g++ -O2` and pinned to logical CPU 0.
+
+### Question 1. How does the GPU compare with the sequential CPU?
+
+| Timed operation | Trial 1 (ms) | Trial 2 (ms) | Trial 3 (ms) |
+| --- | ---: | ---: | ---: |
+| Sequential CPU loop | 119.999 | 101.600 | 98.734 |
+| GPU kernel, including launch and synchronization | 0.938 | 0.749 | 0.746 |
+| GPU input copies, kernel, and result copy | 241.596 | 244.332 | 236.130 |
+
+Using the fastest of three trials, the CPU loop took 98.734 ms and the kernel took 0.746 ms, a **132× speedup** when the arrays were already in GPU memory. When the inputs started in CPU memory and the result had to come back, the GPU path took 236.130 ms, **2.39× the CPU time**. The end-to-end timer started after device allocation and stopped after the result reached the CPU.
+
+### Question 2. What do the two bandwidth measurements mean?
+
+Each float occupies four bytes. SAXPY reads two floats and writes one per element, giving **1.2 GB of useful work** at this input size. Both timers use this same numerator.
+
+| Measurement | Calculation for trial 3 | Interpretation |
+| --- | --- | --- |
+| End-to-end effective bandwidth | 1.2 GB / 0.236130 s = **5.08 GB/s** | Useful SAXPY bytes processed per second, including the transfers to and from the GPU |
+| Kernel effective bandwidth | 1.2 GB / 0.000746 s ≈ **1,609 GB/s** | Useful SAXPY bytes processed per second while the kernel runs |
+
+NVIDIA specifies **2,039 GB/s** of peak HBM2e bandwidth for the A100 80GB SXM. The kernel reached approximately **79%** of that peak. The program prints 4.733 for the end-to-end measurement because its helper divides bytes by 2³⁰. Its output label says GB/s, but 4.733 GiB/s equals 5.08 decimal GB/s. [NVIDIA A100 specifications](https://www.nvidia.com/en-us/data-center/a100/)
+
+The host–device copies moved **1.6 GB**. Three 0.4 GB arrays went to the GPU (`x`, `y`, and the initial `result`), and the final 0.4 GB result came back. Only 0.746 ms of the 236.130 ms elapsed inside the kernel timer. Dividing the transferred bytes by the remaining time gives an approximate aggregate copy rate of **6.80 GB/s**. That interval also includes host API and synchronization overhead. No hardware traffic counters were collected.
+
+On this A100 system, `nvidia-smi` reported a **PCIe 4.0 ×16** link. Its nominal bandwidth is about **32 GB/s per direction**. The four copies ran in sequence, so the relevant comparison is the one-way link rate. The estimated 6.80 GB/s achieved about 21% of that rate. Moving the arrays across this link dominated the end-to-end time. [NVIDIA A100 specifications](https://www.nvidia.com/en-us/data-center/a100/)
+
+#### Copy experiment with pageable and pinned host memory
+
+The SAXPY program uses ordinary pageable host memory from `new[]`. To isolate the cost of moving data, a separate test on the same A100 timed four sequential `cudaMemcpy` calls: three 400 MB copies to the GPU and one 400 MB copy back. The benchmark ran on logical CPU 0 and reused the same page-aligned host buffers. It measured them first as pageable memory, then pinned those same buffers with `cudaHostRegister` before timing. Each row gives the fastest of three trials after one warm-up. The timer covered only the four copies.
+
+| Host memory | Time for 1.6 GB | Effective copy bandwidth |
+| --- | ---: | ---: |
+| Pageable | 211.12 ms | 7.58 GB/s |
+| Pinned | 70.72 ms | 22.62 GB/s |
+
+Pinning the same buffers raised copy throughput by **2.99×**. A pageable allocation has a stable virtual address, but its physical pages can be reclaimed or moved. For a host-to-device copy, CUDA can first copy the data into a pinned staging buffer so that the GPU's direct memory access (DMA) engine has stable pages to read. Registering the application's buffers ahead of time allows DMA to use them directly. This extra staging can cost time even when the original pages stay resident throughout the copy. [NVIDIA CUDA Runtime API](https://docs.nvidia.com/cuda/cuda-runtime-api/api-sync-behavior.html#memcpy)
