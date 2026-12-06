@@ -42,6 +42,36 @@ static inline int nextPow2(int n) {
 // Also, as per the comments in cudaScan(), you can implement an
 // "in-place" scan, since the timing harness makes a copy of input and
 // places it in result
+
+//kernel function to perform the upsweep phase of the scan
+__global__ void upsweep(int* result,int halfWidth,int numGroups)
+{
+    int group = blockIdx.x * blockDim.x + threadIdx.x;
+    if (group >= numGroups) return;
+
+    int start = group * halfWidth * 2;
+    int left = start + halfWidth - 1;
+    int right = start + halfWidth * 2 - 1;
+
+    result[right] += result[left];
+}
+
+//kernel function to perform the downsweep phase of the scan
+__global__ void downsweep(int* result,int halfWidth,int numGroups)
+{
+    int group = blockIdx.x * blockDim.x + threadIdx.x;
+    if (group >= numGroups) return;
+
+    int start = group * halfWidth * 2;
+    int left = start + halfWidth - 1;
+    int right = start + halfWidth * 2 - 1;
+
+    int leftSum = result[left];
+    result[left] = result[right];
+    result[right] += leftSum;
+}
+
+
 void exclusive_scan(int* input, int N, int* result)
 {
 
@@ -54,6 +84,27 @@ void exclusive_scan(int* input, int N, int* result)
     // to CUDA kernel functions (that you must write) to implement the
     // scan.
 
+    int paddedN = nextPow2(N);
+    if (paddedN > N)
+    {
+        cudaMemset(result + N, 0, (paddedN - N) * sizeof(int));
+    }
+
+    for (int halfWidth = 1; halfWidth < paddedN; halfWidth *= 2)
+    {
+        int numGroups = paddedN / (halfWidth * 2);
+        int numBlocks = (numGroups + THREADS_PER_BLOCK - 1) / THREADS_PER_BLOCK;
+        upsweep<<<numBlocks, THREADS_PER_BLOCK>>>(result, halfWidth, numGroups);
+    }
+
+    cudaMemset(result + paddedN - 1, 0, sizeof(int));
+
+    for (int halfWidth = paddedN / 2; halfWidth >= 1; halfWidth /= 2)
+    {
+        int numGroups = paddedN / (halfWidth * 2);
+        int numBlocks = (numGroups + THREADS_PER_BLOCK - 1) / THREADS_PER_BLOCK;
+        downsweep<<<numBlocks, THREADS_PER_BLOCK>>>(result, halfWidth, numGroups);
+    }
 
 }
 
