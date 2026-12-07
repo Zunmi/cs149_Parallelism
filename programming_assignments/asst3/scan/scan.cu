@@ -159,6 +159,24 @@ double cudaScan(int* inarray, int* end, int* resultarray)
 }
 
 
+__global__ void mark_repeats(int* input,int* positions,int length)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= length) return;
+
+    positions[i] = (i < length - 1 && input[i] == input[i + 1]) ? 1 : 0;
+}
+
+__global__ void write_repeats(const int* positions,int* output,int length)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= length-1) return;
+
+    if (positions[i] != positions[i + 1]) {
+        output[positions[i]] = i;
+    }
+}
+
 // cudaScanThrust --
 //
 // Wrapper around the Thrust library's exclusive scan function
@@ -212,7 +230,22 @@ int find_repeats(int* device_input, int length, int* device_output) {
     // must ensure that the results of find_repeats are correct given
     // the actual array length.
 
-    return 0; 
+    if (length < 2) return 0;
+
+    int* positions;
+    size_t paddedLength = nextPow2(length) * sizeof(int);
+    if (cudaMalloc(&positions, paddedLength) != cudaSuccess) return -1;
+
+    int numBlcoks = (length + THREADS_PER_BLOCK - 1) / THREADS_PER_BLOCK;
+    mark_repeats<<<numBlcoks, THREADS_PER_BLOCK>>>(device_input, positions, length);
+    exclusive_scan(positions, length, positions);
+    write_repeats<<<numBlcoks, THREADS_PER_BLOCK>>>(positions, device_output, length);
+
+    int count = 0;
+    cudaError_t status = cudaMemcpy(&count, positions + length - 1, sizeof(int), cudaMemcpyDeviceToHost);
+    cudaFree(positions);
+
+    return status == cudaSuccess ? count : -1;
 }
 
 
