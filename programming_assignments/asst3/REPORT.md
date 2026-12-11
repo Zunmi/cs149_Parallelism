@@ -55,4 +55,30 @@ The course checker ran both tests with random inputs on the same local A100-SXM4
 | 20,000,000 | 2.306 | 3.495 | 3.303 | 4.055 |
 | 40,000,000 | 4.352 | 6.131 | 5.521 | 8.171 |
 
-Both tests passed all correctness checks and earned **5/5 each** on the local checker. Full credit on each case requires the student time to be at most 1.20 times the reference time. The find-repeats timer includes the two extra kernels, temporary device allocation and release, and the copy of the match count to the CPU. [Course checker](scan/checker.py) · [CUDA timing wrappers](scan/scan.cu)
+Both tests passed all correctness checks and earned **5/5 each** on the local checker. Full credit on each case requires the student time to be at most 1.20 times the reference time. The find-repeats timer includes the two extra kernels, temporary device allocation and release, and the copy of the match count to the CPU. 
+
+## Part 3. Circle renderer
+
+### Pixel-parallel baseline
+
+The starter renderer assigns one thread to each circle. Two overlapping circles can read the same old pixel color and overwrite each other's contributions. The order in which those threads reach the pixel can also change the result because alpha blending depends on circle order.
+
+I assigned one thread to each pixel and launched a two-dimensional grid of 16 × 16 thread blocks. Each in-bounds thread computes its pixel center once, visits every circle in input order, and calls `shadePixel` with a pointer to its own RGBA pixel. A circle contributes when the pixel center lies inside it. Each pixel has a single writer, so its updates are ordered and require no locks, atomics, or barriers inside the kernel. The host waits for the kernel to finish with `cudaDeviceSynchronize()`. 
+
+### Local checker results
+
+I ran the checker on local with an NVIDIA A100-SXM4-80GB (108 SMs, compute capability 8.0), using CUDA 13.0 and `-O3 -m64 -arch=sm_80`. Both executables rendered 1024 × 1024 images. Each timing run averaged four frames of clearing, animation, and rendering. The checker reported the fastest of three runs for each executable. 
+
+| Scene name | Reference time (ms/frame) | Pixel-parallel time (ms/frame) | Score |
+| --- | ---: | ---: | ---: |
+| rgb | 0.1363 | 0.1058 | 9 |
+| rand10k | 1.0033 | 17.4834 | 2 |
+| rand100k | 7.3618 | 147.2582 | 2 |
+| pattern | 0.1816 | 2.228 | 2 |
+| snowsingle | 4.4473 | 127.0441 | 2 |
+| biglittle | 6.0593 | 19.7424 | 5 |
+| rand1M | 46.9495 | 1481.4551 | 2 |
+| micro2M | 92.7956 | 2995.7118 | 2 |
+| **Total** | | | **26/72** |
+
+All eight scenes passed the image correctness check, earning 16 correctness points. The remaining 10 points came from performance on `rgb` and `biglittle`. For an image of width W and height H with N circles, the kernel performs W × H × N pixel–circle tests per frame. On `micro2M` that is 1024 × 1024 × 2,000,000, or roughly 2.10 trillion tests. Even a circle that misses an entire block still gets tested separately by every pixel in that block. The measured frame time was 32.3 times the reference time on that scene. This motivates testing each circle once against a block's bounds so that all 256 pixels can skip circles that miss the block.
