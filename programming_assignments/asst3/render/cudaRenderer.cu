@@ -56,6 +56,11 @@ __constant__ float  cuConstColorRamp[COLOR_MAP_SIZE][3];
 #include "noiseCuda.cu_inl"
 #include "lookupColor.cu_inl"
 
+//cu__inl
+#include "circleBoxTest.cu_inl"
+#define SCAN_BLOCK_DIM 256
+#include "exclusiveScan.cu_inl"
+
 
 // kernelClearImageSnowflake -- (CUDA device code)
 //
@@ -384,25 +389,94 @@ shadePixel(int circleIndex, float2 pixelCenter, float3 p, float4* imagePtr) {
 // Each thread owns one pixel and blends circles in input order.
 __global__ void kernelRenderCircles() {
 
-    const int x = blockIdx.x * blockDim.x + threadIdx.x;
-    const int y = blockIdx.y * blockDim.y + threadIdx.y;
     const int width = cuConstRendererParams.imageWidth;
     const int height = cuConstRendererParams.imageHeight;
 
-    if (x >= width || y >= height)
-        return;
+    // Pixel coordinates of the block origin and of this thread.
+    const int x0 = blockIdx.x * blockDim.x;
+    const int y0 = blockIdx.y * blockDim.y;
+    const int x = x0 + threadIdx.x;
+    const int y = y0 + threadIdx.y;
+
+    // Clip the block's far edges to the image.
+    const int endX = x0 + blockDim.x;
+    const int endY = y0 + blockDim.y;
+    const int x1 = endX < width ? endX : width;
+    const int y1 = endY < height ? endY : height;
+
+    // Express the block bounds in the circle coordinate system.
+    const float left   = static_cast<float>(x0) / width;
+    const float right  = static_cast<float>(x1) / width;
+    const float bottom = static_cast<float>(y0) / height;
+    const float top    = static_cast<float>(y1) / height;
+
+    const bool validPixel = (x < width) && (y < height);
 
     const float2 pixelCenter = make_float2((x + .5f) / width, (y + .5f) / height);
 
-    const int offset = 4 * (y * width + x);
-    float4* pixelPtr = (float4*)(&cuConstRendererParams.imageData[offset]);
-
-    const float* positions = cuConstRendererParams.position;
-    for (int i = 0; i < cuConstRendererParams.numCircles; ++i) {
-        int index3 = 3 * i;
-        float3 p = *(float3*)&(positions[index3]);
-        shadePixel(i, pixelCenter, p, pixelPtr);
+    float4* pixelPtr = nullptr;
+    float4 pixel = {};
+    if (validPixel) {
+        const int offset = 4 * (y * width + x);
+        pixelPtr = (float4*)(&cuConstRendererParams.imageData[offset]);
+        pixel = *pixelPtr;
     }
+    
+    constexpr int batchSize = 16 * 16;
+    const int tid = threadIdx.y * blockDim.x + threadIdx.x;
+    const int numCircles = cuConstRendererParams.numCircles;
+    const float* positions = cuConstRendererParams.position;
+
+    __shared__ unsigned int keepFlags[batchSize];
+    __shared__ unsigned int offsets[batchSize];
+    __shared__ unsigned int scrach[2 * batchSize];
+    __shared__ int candidateIds[batchSize];
+    __shared__ float3 candidatePositions[batchSize];
+
+    for (int batch = 0; batch < numCircles; batch += batchSize)
+    {
+        //Each thread tests one circle in the batch
+        const int i = batch + tid;
+        unsigned int keep = 0;
+        float3 p = {};
+
+        if (i < numCircles)
+        {
+            const int base = 3 * i;
+            p = *(float3*)&positions[base];
+            const float radius = cuConstRendererParams.radius[i];
+            keep = circleInBoxConservative(p.x,p.y,radius,left,right,top,bottom);
+        }
+        keepFlags[tid] = keep;
+
+        __syncwarp();
+        sharedMemExclusiveScan(tid, keepFlags, offsets, scrach, batchSize);
+        if (keep)
+        {
+            const int slot = offsets[tid];
+            candidateIds[slot] = i;
+            candidatePositions[slot] = p;
+        }
+        __syncthreads();
+
+        const int count = offsets[batchSize - 1] + keepFlags[batchSize - 1];
+
+        if (validPixel)
+        {
+            for (int j = 0; j < count; j++)
+            {
+                shadePixel(candidateIds[j], pixelCenter, candidatePositions[j], &pixel);
+            }
+        }
+        
+        __syncthreads();
+    }
+
+    if (validPixel)
+    {
+        *pixelPtr = pixel;
+    }
+    
 
 }
 
