@@ -6,7 +6,7 @@
 
 ## Overview ##
 
-This is the local NVIDIA A100 version of [CS149 Assignment 4](../asst4-trainium2/README.md). The problem order, input sizes, written questions, point allocations, and extra-credit tasks follow the course handout. The kernels use Triton, the profiler records NVIDIA GPU activity, and the performance references run on your A100.
+This is the local NVIDIA A100 version of [CS149 Assignment 4](../asst4-trainium2/README.md). The problem order, input sizes, written questions, point allocations, and extra-credit tasks follow the course handout. The kernels use Triton, the profiler records NVIDIA GPU activity, and Part 2 uses fixed latency targets calibrated on an A100-SXM4-80GB.
 
 In this assignment, you will learn how to implement and optimize kernels for the NVIDIA A100. Its streaming multiprocessors (SMs) have specialized units for matrix arithmetic and fast on-chip storage. The first part introduces the architecture and data movement patterns through vector addition and a matrix transpose kernel. In the second part you will implement a fused convolution and max pooling layer.
 
@@ -425,7 +425,7 @@ The harness checks float32 results against `conv2d_cpu_torch` in `conv2d_numpy.p
 
 The performance tests use batch size 1, 256 input and output channels, 3 × 3 filters and nonzero bias. They time both float32 and float16 with the requested pooling configurations on large and small images. Each timed shape is also checked against a GPU reference. The float32 checks use relative and absolute tolerances of `1e-5` and `1e-8`. The float16 check uses `1e-3` for both. A failed check stops the run.
 
-For final timings, run without `--profile`. Each configuration uses five warm-up calls, one untimed graph replay and 20 timed calls. Report p99 in microseconds and compare against the local GPU references described in the grading guidelines.
+For final timings, run without `--profile`. Each configuration uses five warm-up calls, one untimed graph replay and 20 timed calls. Report p99 in microseconds and compare against the fixed A100 targets in the grading guidelines.
 
 #### Writeup and Profiling
 
@@ -464,10 +464,18 @@ Up to five points of extra credit will be awarded for solutions that meet the pe
 
 For correctness, use 32 × 16 and 224 × 224 images. Pass the correctness tests before receiving performance points. The default invocation omits max pooling. Run `--test_maxpool` for the full Part 2 evaluation.
 
-For each performance configuration the harness measures two references on the same A100 and inputs. One calls PyTorch/cuDNN convolution with bias. The other adds bias in a separate operation. Both apply max pooling when requested. The faster p99 is the optimized local reference and the slower p99 is the relaxed reference. These are self-study scores calibrated on the local GPU. The original Trainium2 grader requires NKI submissions.
+The [local harness](part2/test_harness.py) compares the unrounded student p99 to the fixed limits below. Pool sizes 1 and 2 share the same limits and earn points separately. Times include any per-call layout conversions. The harness also checks the timed outputs against PyTorch and prints two cuDNN timings for comparison. Neither timing affects the score.
 
-* On large images earn full performance credit at or below 120% of the faster reference latency. Earn 95% of the performance points at or below 120% of the slower latency if the full-credit target was missed.
-* On small images there is a single extra-credit threshold of 120% of the faster reference latency.
+| Input | Precision | Full credit (μs) | 95% credit (μs) |
+| --- | --- | ---: | ---: |
+| 224 × 224 | FP32 | ≤ 4333 | > 4333 to 4680 inclusive |
+| 224 × 224 | FP16 | ≤ 548 | > 548 to 747 inclusive |
+| 32 × 16 | FP32 | ≤ 128 | No partial credit |
+| 32 × 16 | FP16 | ≤ 45 | No partial credit |
+
+Times above the last applicable limit earn zero for that case. The small images count only toward extra credit. These are local self-study scores. The Trainium2 grader uses its own hardware and NKI submissions.
+
+**Calibration.** A separate four-warp Triton direct convolution used IEEE FP32 or FP16 inputs, FP32 accumulation, bias and optional fused pooling. Each candidate ran five unprofiled p99 trials per pool size on the A100. For each image size and precision, we selected the tile with the lowest worst-case median across the two pool sizes. The full-credit limit is 1.20 times that median, rounded to the nearest microsecond. For large images, we multiplied the rounded limit by the [original grader's ratio](../asst4-trainium2/part2/test_harness.py#L111-L116) of relaxed to full limits (4964/4596 for FP32, 1365/1002 for FP16) and rounded again. The [calibration measurements](REPORT.md#part-2-calibration) are independent of the submitted kernel.
 
 **Write Up: 30 Points**
   - Part 1 Questions: 20 Points

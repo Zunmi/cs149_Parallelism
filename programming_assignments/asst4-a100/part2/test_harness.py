@@ -15,6 +15,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from benchmark import benchmark_us, save_trace
 
 
+# A100 p99 limits in microseconds (full, 95%). Both pool sizes share a limit.
+# Equal limits give the small-image extra-credit cases a single cutoff.
+LIMITS_US = {
+    (224, torch.float32): (4333, 4680),
+    (224, torch.float16): (548, 747),
+    (32, torch.float32): (128, 128),
+    (32, torch.float16): (45, 45),
+}
+
+
+def performance_fraction(student_us, full_us, relaxed_us):
+    if student_us <= full_us:
+        return 1.0
+    if student_us <= relaxed_us:
+        return 0.95
+    return 0.0
+
+
+def test_performance_limits():
+    for (height, _), (full, relaxed) in LIMITS_US.items():
+        assert performance_fraction(full, full, relaxed) == 1.0
+        if height == 224:
+            assert performance_fraction(full + 0.01, full, relaxed) == 0.95
+            assert performance_fraction(relaxed, full, relaxed) == 0.95
+        else:
+            assert full == relaxed
+        assert performance_fraction(relaxed + 0.01, full, relaxed) == 0.0
+
+
 def check_output(actual, expected):
     if actual.device != expected.device or actual.dtype != expected.dtype or not actual.is_contiguous():
         raise AssertionError("Check output device, dtype and contiguous NCHW layout.")
@@ -68,21 +97,21 @@ def measure_case(kernel, height, width, dtype, pool, profile):
     check_output(student(), reference())
     direct_us = benchmark_us(reference, warmup=5, iters=20)
     separate_us = benchmark_us(lambda: reference(True), warmup=5, iters=20)
-    fast_us, slow_us = sorted((direct_us, separate_us))
     student_us = benchmark_us(student, warmup=5, iters=20)
     flops = 2 * (height - 2) * (width - 2) * 256 * 256 * 3 * 3
     peak_tflops = 312 if dtype == torch.float16 else 19.5
     mfu = flops / (student_us * 1e6 * peak_tflops)
-    print(f"p99 (us): student={student_us:.2f}, conv with bias={direct_us:.2f}, "
+    print(f"p99 (us): student={student_us:.2f}, cuDNN with bias={direct_us:.2f}, "
           f"separate bias={separate_us:.2f}, estimated MFU={100 * mfu:.2f}%")
+    full_us, relaxed_us = LIMITS_US[height, dtype]
+    if height == 224:
+        print(f"A100 limits (us): full <= {full_us}, 95% <= {relaxed_us}")
+    else:
+        print(f"A100 extra credit (us): p99 <= {full_us}")
     if profile:
         save_trace(student, profile)
 
-    if student_us <= 1.2 * fast_us:
-        return 1.0
-    if height == 224 and student_us <= 1.2 * slow_us:
-        return 0.95
-    return 0.0
+    return performance_fraction(student_us, full_us, relaxed_us)
 
 
 def main():

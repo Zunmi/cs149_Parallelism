@@ -18,8 +18,8 @@ def _conv2d_kernel(
     BLOCK_M:tl.constexpr, BLOCK_H:tl.constexpr,BLOCK_W:tl.constexpr, BLOCK_K:tl.constexpr
     ):
     
-    pid = tl.program_id(0)
-    pid_m = tl.program_id(1)
+    pid_m = tl.program_id(0)
+    pid = tl.program_id(1)
     b = tl.program_id(2)
     
     h0 = (pid // TILES_W) * BLOCK_H
@@ -35,21 +35,41 @@ def _conv2d_kernel(
     
     acc = tl.zeros((BLOCK_M, BLOCK_H * BLOCK_W), dtype=tl.float32)
     
-    for u in range(FH):
-        for v in range(FW):
-            input_spatial = (h + u) * IN_W + (w + v)
-            
-            for k0 in range(0, CIN, BLOCK_K):
-                ic = k0 + tl.arange(0, BLOCK_K)
-                
-                weight_offset = (oc[:, None] * CIN + ic[None, :]) * FH * FW + u * FW + v
-                weight_tile = tl.load(W + weight_offset)
-                
-                input_plane = (b * CIN + ic) * IN_H * IN_W
-                input_offset = input_plane[:,None] + input_spatial[None,:]
-                input_tile = tl.load(X + input_offset, mask=valid[None,:],other=0)
-                
-                acc = tl.dot(weight_tile,input_tile,acc,input_precision = "ieee")
+    for step in range((CIN // BLOCK_K) * FH * FW):
+        k0 = (step // (FH * FW)) * BLOCK_K
+
+        uv = step % (FH * FW)
+        u = uv // FW
+        v = uv % FW
+
+        ic = k0 + tl.arange(0, BLOCK_K)
+
+        weight_offset = (
+            (uv * COUT + oc[:, None]) * CIN
+            + ic[None, :]
+        )
+
+        weight_tile = tl.load(W + weight_offset)
+
+        input_spatial = (h + u) * IN_W + (w + v)
+        input_plane = (b * CIN + ic) * IN_H * IN_W
+
+        input_offset = (
+            input_plane[:, None] + input_spatial[None, :]
+        )
+
+        input_tile = tl.load(
+            X + input_offset,
+            mask=valid[None, :],
+            other=0
+        )
+
+        acc = tl.dot(
+            weight_tile,
+            input_tile,
+            acc,
+            input_precision="ieee"
+        )
             
     bias = tl.load(Bias + oc)
     acc = acc + bias[:,None]
@@ -100,18 +120,22 @@ def fused_conv2d_maxpool(X, W, bias, pool_size=1):
 
     # TODO: Choose tile sizes and a launch grid, launch your kernel and return X_out.
     
-    Block_M = 64
-    Block_H = 8
-    Block_W = 8
+    large_fp16 = X.dtype == torch.float16 and out_width >= 32
+
+    Block_M = 128 if large_fp16 else 64
+    Block_H = 4 if large_fp16 else 2
+    Block_W = 32 if out_width >= 32 else 8
     Block_K = 32
     
     tiles_h = triton.cdiv(out_height, Block_H)
     tiles_w = triton.cdiv(out_width, Block_W)
     
-    grid = (tiles_h * tiles_w, out_channels // Block_M, batch_size)
+    grid = (out_channels // Block_M, tiles_h * tiles_w, batch_size)
+    
+    W_packed = W.permute(2, 3, 0, 1).contiguous()
     
     _conv2d_kernel[grid](
-        X, W, bias, X_out,
+        X, W_packed, bias, X_out,
         in_channels, out_channels,
         input_height, input_width,
         out_height, out_width,
