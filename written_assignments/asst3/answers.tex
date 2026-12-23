@@ -1,0 +1,513 @@
+\documentclass[letterpaper,12pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{listings}
+\usepackage{pdfpages}
+
+\pagestyle{empty}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible}
+
+% Keep the diagrams, code and original page numbers from the handout.
+\newcommand{\handout}[1]{%
+  \includepdf[pages={#1},fitpaper=true,noautoscale=true,pagecommand={}]{written_asst3.pdf}%
+}
+\newenvironment{answer}{\par}{\par\medskip}
+
+\begin{document}
+
+\handout{1-5}
+\section*{Problem 1: Answers}
+\noindent Original handout: pages 1--5.\par
+
+\begingroup
+\small
+\medskip
+\begin{answer}
+\noindent\textbf{A. Arithmetic intensity.}
+For $W=H=1024$, the input, temporary and output arrays hold
+$I=(W+2)(H+2)$, $T=W(H+2)$ and $O=WH$ floats. Each result takes three
+multiplies and three additions, so $F=6(T+O)$ FLOPs. The cache serves
+overlapping windows. Each pass reads its source and writes its destination
+once, so \texttt{tmp\_buf} contributes $2T$ float transfers.
+\[
+  \mathrm{AI}_{\text{two passes}}=\frac{F}{4(I+2T+O)}
+  =\frac{12{,}595{,}200}{16{,}810{,}000}
+  \approx \boxed{0.75\ \text{FLOPs/byte}}.
+\]
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{B. Peak performance.}
+At $10^{12}$ bytes/s, the bandwidth limit is
+$0.7493\times10^{12}$ FLOPs/s. This falls below the 1 TFLOP/s compute
+peak, so the code is bandwidth bound at about $\boxed{0.75\ \text{TFLOP/s}}$.
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{C. Minimum line buffer.}
+The consumer needs rows $j,j+1,j+2$ until it finishes output row $j$.
+Three rows would stall the producer. A fourth lets it fill row $j+3$
+concurrently. At equal rates, the consumer frees the oldest row just
+as the producer fills the fourth.
+
+\begin{lstlisting}[language=C++,basicstyle=\ttfamily\footnotesize]
+LINEBUFF<float> line_buf[4][W];
+line_buf.reset();                 // Before starting both threads
+
+// Thread 1: horizontal pass
+for (int j = 0; j < H + 2; ++j)
+    for (int i = 0; i < W; ++i) {
+        float s = 0;
+        for (int k = 0; k < 3; ++k)
+            s += input[j*(W+2) + i+k] * weights[k];
+        line_buf.enq(s);
+    }
+
+// Thread 2: vertical pass
+for (int j = 0; j < H; ++j) {
+    line_buf.waitforrows(3);
+    for (int i = 0; i < W; ++i) {
+        float s = 0;
+        for (int k = 0; k < 3; ++k)
+            s += line_buf.access(i, k) * weights[k];
+        output[j*W + i] = s;
+    }
+    if (j + 1 < H) line_buf.deqline();
+}
+\end{lstlisting}
+\noindent Skip the final \texttt{deqline()} because only three rows remain and no fourth row will arrive.
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{D. Buffered intensity.}
+Only the input read and output write now cross the chip boundary.
+\[
+  \mathrm{AI}_{\text{buffered}}=\frac{F}{4(I+O)}
+  =\frac{12{,}595{,}200}{8{,}405{,}008}
+  \approx \boxed{1.50\ \text{FLOPs/byte}}.
+\]
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{E. Buffered peak.}
+At 1 TB/s the bandwidth supports about 1.50 TFLOP/s. The processor is
+now compute bound at its aggregate peak of $\boxed{1\ \text{TFLOP/s}}$.
+\end{answer}
+\endgroup
+
+\clearpage
+
+\handout{6-8}
+\section*{Problem 2: Answers}
+\noindent Original handout: pages 6--8.\par
+
+\medskip
+\begin{answer}
+\noindent\textbf{A. Arithmetic intensity.}
+Let $N$ be the number of image pixels, $F=\texttt{FILTER\_SIZE}$ and
+$C=\texttt{CHUNK\_SIZE}$. Count each multiply-add as one operation.
+Ignoring image boundaries, each convolution performs $NF^2$ operations.
+The cache lets each pass read its source once. Across both passes we
+read \texttt{input}, write \texttt{temp}, read \texttt{temp} and write
+\texttt{output}, transferring $4N$ elements in total.
+\[
+  \mathrm{AI}=\frac{2NF^2}{4N}
+  =\boxed{\frac{F^2}{2}\ \text{operations per element transferred}}.
+\]
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{B. Size of the temporary array.}
+Along either axis, the first output uses indices $0$ through $F-1$ of
+\texttt{temp}. The last output starts at $C-1$ and ends at $C+F-2$.
+Including index zero gives $C+F-1$ positions per axis, so the allocation
+holds $\boxed{(C+F-1)^2}$ floats.
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{C. Work per output pixel.}
+For $C=8$ and $F=5$, the first pass must produce a $12\times12$ tile
+to supply the second pass with all the neighbors of its $8\times8$ outputs.
+
+\begin{center}
+\begin{tabular}{lrrr}
+  Pass & Values produced & Ops per value & Total ops \\
+  \hline
+  \texttt{input} to \texttt{temp} & $12^2=144$ & 25 & 3,600 \\
+  \texttt{temp} to \texttt{output} & $8^2=64$ & 25 & 1,600 \\
+\end{tabular}
+\end{center}
+Dividing the work of both passes by the number of final pixels gives
+\[
+  \frac{5^2(12^2+8^2)}{8^2}
+  =\frac{5{,}200}{64}
+  =\boxed{81.25\ \text{operations per output pixel}}.
+\]
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{D. Effect on a compute-bound program.}
+Chunking hurts performance. Adjacent chunks recompute the overlapping
+border of \texttt{temp}. In part C, the original code averages
+$2\cdot 5^2=50$ operations per pixel. At the same arithmetic throughput,
+the chunked code takes $81.25/50=\boxed{1.625}$ times as long. Reducing
+memory traffic cannot offset this extra work when computation already
+limits throughput.
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{E. Energy tradeoff.}
+If the temporary tile stays on chip, the second pass consumes it directly,
+saving a full image write and read in off-chip memory. These transfers can
+cost much more energy than arithmetic. Even at unchanged runtime, chunking
+saves energy when those savings exceed the cost of recomputation and any
+extra input reads at chunk boundaries.
+\end{answer}
+
+\clearpage
+
+\handout{9-12}
+\section*{Problem 3: Answers}
+\noindent Original handout: pages 9--12.\par
+
+\begingroup
+\small
+\medskip
+\begin{answer}
+\noindent\textbf{A. Arithmetic intensity of EXP.}
+Each element costs 10 FLOPs, one 4-byte read and one 4-byte write.
+Thus $\mathrm{AI}_{\mathrm{EXP}}=10/(4+4)=\boxed{1.25\ \text{FLOPs/byte}}$.
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{B. Original runtime.}
+Assume sequential loads, computation and stores in ordinary loops.
+All timings omit the final store to $B$. With $N^2=10^6$ floats, each
+matrix transfer takes $4/10=0.40$ s at 10 MB/s. At 10 MFLOP/s,
+\texttt{EXP} takes $10/10=1.00$ s and \texttt{row\_sum} takes $1/10=0.10$ s.
+\[
+  T_{\rm original}
+  =\underbrace{(0.40+1.00+0.40)}_{\text{load, EXP, store}}
+  +\underbrace{(0.40+0.10)}_{\text{reload, sum}}
+  =\boxed{2.30\ \text{s}}.
+\]
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{C. Fuse the two loops.}
+Sum each exponentiated row while it is still on chip. Keep the store to
+$A$ so the input/output region still contains the exponentials.
+\begin{lstlisting}[language=C++,basicstyle=\ttfamily\footnotesize]
+std::vector<float> out_sum(N);
+for (int i = 0; i < N; ++i) {
+    auto row = LOAD_TILE(A, i, a_tile_shape);
+    auto e = BUFFER(EXP(row));
+    out_sum[i] = row_sum(e);
+    STORE_TILE(A, i, e);
+}
+STORE_TILE(B, BUFFER(out_sum));
+\end{lstlisting}
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{D. Fused runtime.}
+Each element still costs 11 FLOPs. Removing the reload cuts traffic
+from 12 to 8 bytes per element, raising intensity from $11/12$ to
+$11/8=1.375$~FLOPs/byte.
+\[
+  T_{\rm fused}=0.40+1.00+0.10+0.40=\boxed{1.90\ \text{s}}.
+\]
+If only $B$ is required, omitting the store to $A$ saves another 0.40 s,
+giving 1.50 s.
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{E. Pipeline the rows.}
+Use double buffers so that while the chip computes row $i$, it can
+store row $i-1$ and load row $i+1$. Here $i$ is the pipeline iteration.
+\begin{lstlisting}[language=C++,basicstyle=\ttfamily\footnotesize]
+std::vector<float> out_sum(N);
+METAPIPE(N, [&](int i) {
+    auto row = LOAD_TILE(A, i, a_tile_shape);
+    auto e = BUFFER(EXP(row));
+    out_sum[i] = row_sum(e);
+    STORE_TILE(A, i, e);
+});
+STORE_TILE(B, BUFFER(out_sum));
+\end{lstlisting}
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{F. Pipelined runtime.}
+Treat 10 MFLOP/s as the chip's total compute rate. Each row needs
+$1.00+0.10=1.10$ ms of computation and $0.40+0.40=0.80$ ms on the
+shared memory bus. Both transfers fit within one compute interval.
+Only the first load and last store add time outside the 1,000 computations.
+\[
+  T_{\rm pipe}=(0.40+1{,}000\times 1.10+0.40)\ \text{ms}
+  =\boxed{1.1008\ \text{s}}.
+\]
+\end{answer}
+\endgroup
+
+\clearpage
+
+\handout{22-23}
+\section*{Problem 4: Answers}
+\noindent Original handout: pages 22--23.\par
+
+\medskip
+\begin{answer}
+\noindent\textbf{A. Cycles per warp.}
+Every group of eight consecutive exponents contains an 8, so every
+32-thread warp runs all eight iterations. Lanes that finish early are
+masked off. All active lanes share the same $i$, so they all multiply by
+2 for the first two iterations and by 4 thereafter. Each iteration issues
+one multiply by \texttt{baseValue} and one by the selected constant.
+Counting the instructions marked in the kernel gives
+\[
+  \underbrace{2}_{\text{loads}}+
+  \underbrace{8\times 2}_{\text{multiplies}}+
+  \underbrace{1}_{\text{store}}
+  =\boxed{19\ \text{cycles per warp}}.
+\]
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{B. Bandwidth limit.}
+Use the stipulated 30 issue cycles per warp for B and C.
+Each thread reads two 4-byte values and writes one, so a warp transfers
+$32\times 12=384$ bytes. At full issue rate, the eight SMs would require
+\[
+  \frac{8\times384\ \text{bytes}}{30\ \text{cycles}}
+  \times 10^9\ \text{cycles/s}
+  =102.4\ \text{GB/s}.
+\]
+The GPU is \textbf{bandwidth bound}. At 32 GB/s the whole chip can move
+32 bytes per cycle. Transferring the data for eight warps takes
+$8\times384/32=96$ cycles. Each SM issues instructions in 30 of those
+cycles, so the estimated fraction spent waiting is
+\[
+  \frac{96-30}{96}=\boxed{68.75\%}.
+\]
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{C. Hiding 75 cycles of load latency.}
+To avoid stalls from the first cycle, the minimum per SM is
+\[
+  \boxed{38\ \text{warps per SM}}
+  \quad\Longleftrightarrow\quad
+  38\times32=\boxed{1{,}216\ \text{thread contexts per SM}}.
+\]
+Across eight SMs this is 304 warps or 9,728 thread contexts.
+
+\smallskip
+\noindent\textit{Lower bound.}
+The first warp can issue its independent loads in cycles 0 and 1.
+The exponent arrives in cycle 75 and the base in cycle 76. The first
+multiply needs both. Until cycle 76 each resident warp can issue only
+two loads, so $2W\geq76$. With 37 warps the SM would run out of work
+after cycle 73.
+
+\smallskip
+\noindent\textit{A schedule with 38 warps.}
+Issue the two loads of each warp in order during cycles 0--75.
+Warp 0 can then issue its remaining $30-2=28$ instructions in cycles
+76--103, including the store. Use its freed slot to issue the next
+warp's loads in cycles 104--105. Repeat with the oldest waiting warp.
+Each replacement has 37 other warps ahead of it, ample time for both
+loads to return.
+
+\smallskip
+\noindent\textit{Steady state only.}
+After warm-up, four slots suffice. Every 30 cycles, issue two loads
+for a new warp and finish a warp started 90 cycles earlier. Three slots
+cannot sustain this rate since a warp occupies its slot for at least
+$76+28=104$ cycles. Four slots still leave a stall at startup.
+\end{answer}
+
+\clearpage
+
+\handout{26-28}
+\section*{Problem 5: Answers}
+\noindent Original handout: pages 26--28.\par
+
+\medskip
+\begin{answer}
+\noindent\textbf{A. Arithmetic intensity of a red-cell update.}
+Each update adds the center and its four neighbors, then multiplies
+the sum by $0.2$. This takes four additions and one multiplication.
+Counting each array access in the code, the update reads five floats
+and writes one. At four bytes per float,
+\[
+  \mathrm{AI}=\frac{4+1}{(5+1)\times 4}
+  =\boxed{\frac{5}{24}\ \text{FLOPs/byte}}
+  \approx 0.208\ \text{FLOPs/byte}.
+\]
+Updating only the red half of the grid scales both counts equally.
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{B. Sequential tiles.}
+One outer iteration processes $N/NN=1{,}000/100=10$ tiles.
+Each tile contains $100\times1{,}000=100{,}000$ cells.
+The dense load and store each transfer all 100,000 floats, including
+the unchanged black cells. Only the 50,000 red cells require arithmetic.
+The stencil reuses the values in the loaded tile.
+
+\begin{center}
+\begin{tabular}{lrr}
+  Stage & Work or traffic per tile & Time per tile \\
+  \hline
+  \texttt{LOAD\_TILE} & $100{,}000\times4=400{,}000$ bytes
+    & $0.40/4=0.10$ s \\
+  \texttt{STENCIL} & $50{,}000\times5=250{,}000$ FLOPs
+    & $0.25/1=0.25$ s \\
+  \texttt{BUFFER} & No work & $0$ s \\
+  \texttt{STORE\_TILE} & $100{,}000\times4=400{,}000$ bytes
+    & $0.40/4=0.10$ s \\
+\end{tabular}
+\end{center}
+At 4 MB/s and 1 MFLOP/s, the sequential \texttt{LOOP} takes
+\[
+  T_{\rm seq}=10(0.10+0.25+0.10)=\boxed{4.50\ \text{s}}.
+\]
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{C. Pipelined tiles.}
+While \texttt{STENCIL} computes tile $k$, the memory bus can store
+tile $k-1$ and then load tile $k+1$. Even on a shared bus, these
+transfers take $0.10+0.10=0.20$ s, which fits within the $0.25$ s
+compute stage. The stencil therefore sets the pipeline throughput
+at one tile every $0.25$ s.
+
+\smallskip
+\noindent The first tile takes $0.45$ s to finish. Each of the nine
+remaining tiles finishes $0.25$ s after its predecessor. Equivalently,
+only the first load and the final store extend the total compute time.
+\[
+  T_{\rm pipe}
+  =\underbrace{0.10}_{\text{first load}}
+   +\underbrace{10\times0.25}_{\text{ten stencils}}
+   +\underbrace{0.10}_{\text{last store}}
+  =\boxed{2.70\ \text{s}}.
+\]
+\end{answer}
+
+\clearpage
+
+\handout{13-15}
+\section*{Practice Problem 1: Answers}
+\noindent Original handout: pages 13--15.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+\handout{16-17}
+\section*{Practice Problem 2: Answers}
+\noindent Original handout: pages 16--17.\par
+
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+\handout{18-21}
+\section*{Practice Problem 3: Answers}
+\noindent Original handout: pages 18--21.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{D}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{E}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{F}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+\handout{24-25}
+\section*{Practice Problem 4: Answers}
+\noindent Original handout: pages 24--25.\par
+
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+\handout{29-31}
+\section*{Practice Problem 5: Answers}
+\noindent Original handout: pages 29--31.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{D}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+\end{document}
