@@ -1,0 +1,556 @@
+\documentclass[letterpaper,12pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{listings}
+\usepackage{pdfpages}
+
+\pagestyle{empty}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible}
+
+% Keep the diagrams, code and original page numbers from the handout.
+\newcommand{\handout}[1]{%
+  \includepdf[pages={#1},fitpaper=true,noautoscale=true,pagecommand={}]{written_asst4.pdf}%
+}
+\newenvironment{answer}{\par}{\par\medskip}
+
+\begin{document}
+
+% MSI Coherence Protocol Warmup
+\handout{1}
+\section*{Problem 1: Answers}
+\noindent Original handout: page 1.\par
+
+\begin{answer}
+\begin{center}
+\renewcommand{\arraystretch}{1.8}
+\setlength{\tabcolsep}{10pt}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+Operation & P0 X state & P1 X state & P0 Y state & P1 Y state \\ \hline
+P0 LOAD X  & S [MISS] & I        & I        & I        \\ \hline
+P0 LOAD Y  & S        & I        & S [MISS] & I        \\ \hline
+P1 LOAD Y  & S        & I        & S        & S [MISS] \\ \hline
+P1 LOAD Y  & S        & I        & S        & S [HIT]  \\ \hline
+P1 STORE Y & S        & I        & I        & M [HIT]  \\ \hline
+P0 STORE Y & S        & I        & M [MISS] & I        \\ \hline
+P0 LOAD X  & S [HIT]  & I        & M        & I        \\ \hline
+P1 STORE X & I        & M [MISS] & M        & I        \\ \hline
+P0 LOAD X  & S [MISS] & S        & M        & I        \\ \hline
+\end{tabular}
+\end{center}
+
+\noindent Each row shows the states after the access. The hit or miss
+refers to whether the requesting cache had a valid copy before the access.
+$X$ and $Y$ occupy separate lines, and both fit in each cache.
+
+\medskip
+\noindent\textbf{Accesses to $Y$.}
+P1's second load hits in S. Its store also hits in S, but P1 must issue
+\texttt{BusRdX} to invalidate P0's copy and upgrade to M. P0's following
+store therefore misses. Its \texttt{BusRdX} forces P1 to write back $Y$
+and invalidate its copy, giving P0 exclusive ownership.
+
+\medskip
+\noindent\textbf{Accesses to $X$.}
+P0 still holds $X$ in S, so its first load after the stores to $Y$ hits.
+P1's store misses and invalidates P0's copy. On P0's final load,
+\texttt{BusRd} causes P1 to supply the modified data and downgrade
+from M to S. Both caches now hold $X$ in S.
+\end{answer}
+
+\clearpage
+
+% Load Linked / Store Conditional and Cache Coherence
+\handout{2-4}
+\section*{Problem 2: Answers}
+\noindent Original handout: pages 2--4.\par
+
+\subsection*{A}
+\begin{answer}
+\noindent A writer sets \texttt{is\_write\_locked} to block new readers,
+then waits for existing readers to call \texttt{read\_unlock} and bring
+\texttt{num\_readers} to zero. In MSI, the writer issues \texttt{BusRdX}
+to invalidate other cached copies. Once it has exclusive ownership, it
+can write. A later read by an invalidated processor must fetch the line
+again.
+
+\medskip
+\noindent Two difficulties arise if we use reader counts for coherence.
+\begin{enumerate}
+  \item \textbf{When does a reader finish?} A load has no matching
+  unlock. If a cache keeps its read permission until eviction, an idle
+  cache can retain a shared line indefinitely and block a writer.
+  \item \textbf{Tracking every read is expensive.} Acquiring and releasing
+  permission on each load would require atomic updates to a shared
+  counter for each line. Even local read hits would generate traffic,
+  and readers of a popular line would contend for the same counter.
+\end{enumerate}
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.8}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{|c|c|c|c|c|c|}
+\hline
+P0 & P1 & P2 & Bus transactions      & Cache states     & Data comes from \\ \hline
+LL & LL & LL & P0:RD, P1:RD, P2:RD   & P0:S, P1:S, P2:S & Memory          \\ \hline
+SC & SC & SC & P0:RDX                & P0:M, P1:I, P2:I & Memory          \\ \hline
+   & LL & LL & P1:RD, P2:RD, P0:WB   & P0:S, P1:S, P2:S & P0's cache      \\ \hline
+   & SC & SC & P1:RDX                & P0:I, P1:M, P2:I & Memory          \\ \hline
+   &    & LL & P2:RD, P1:WB          & P0:I, P1:S, P2:S & P1's cache      \\ \hline
+   &    & SC & P2:RDX                & P0:I, P1:I, P2:M & Memory          \\ \hline
+\end{tabular}
+\end{center}
+
+\noindent Each LL reads the count and establishes a reservation. When
+SCs compete, the lowest-numbered processor wins. Its write invalidates
+the other reservations, so the losers retry from LL. P0, P1, and P2
+thus decrement the count once each, in that order.
+
+\medskip
+\noindent Following Lecture 14, slide 31, an S-to-M upgrade uses
+\texttt{BusRdX} (RDX) with memory as the data source. When a retry
+reads a line held in M, the owner supplies the latest value, writes
+it back (WB), and downgrades to S.
+\end{answer}
+
+\clearpage
+
+% Coherence, Consistency, and Locks
+\handout{5-6}
+\section*{Problem 3: Answers}
+\noindent Original handout: pages 5--6.\par
+
+\subsection*{A}
+\begin{answer}
+\noindent\textbf{Lock ownership and cache-line ownership can differ.}
+A thread acquires the lock only when its CAS changes the lock from
+0 to 1. Under the given MSI model, every CAS needs write permission,
+even when the comparison fails and the same value is written back.
+
+\begin{center}
+\begin{tabular}{lcccc}
+  Operation & CAS returns & Lock holder & P1 cache & P2 cache \\
+  \hline
+  Initially, lock is 0 & --- & None & I & I \\
+  T1 on P1 attempts CAS & 0 & T1 & M & I \\
+  T2 on P2 attempts CAS & 1 & T1 & I & M \\
+\end{tabular}
+\end{center}
+
+\noindent P2 issues \texttt{BusRdX}, so P1 supplies the modified line
+and invalidates its copy. T2 finds the lock already set, writes back 1,
+and keeps spinning. P2 now holds the line in M while T1 continues in
+the critical section.
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+\noindent\textbf{The lock needs ordering as well as atomicity.}
+Assume $x=0$ and $l=0$ initially. The two relaxed orderings each allow
+T2 to use the old value of $x$ even though T1 acquires the lock first.
+
+\medskip
+\noindent\textbf{Write after write ($W\to W$).}
+T1's unlock can become visible before its update to $x$. One possible
+order of events is
+\begin{enumerate}
+  \item T1 acquires $l$, reads $x=0$, and computes 1. Its store to $x$
+  is still pending.
+  \item T1's store of $l=0$ becomes visible to T2.
+  \item T2's CAS changes $l$ from 0 to 1. T2 then reads $x=0$ before
+  T1's store to $x$ becomes visible.
+\end{enumerate}
+
+\noindent\textbf{Read after write ($W\to R$).}
+Treating CAS as a write as stipulated, T2's load of $x$ can move ahead
+of its successful CAS. It can read 0 while T1 holds the lock, before T1
+updates $x$. Even if T1 publishes $x=1$ before unlocking, T2 can then
+acquire $l$ and use the 0 it read earlier.
+
+\medskip
+\noindent In either case both threads can store 1, losing an increment.
+Release ordering on unlock and acquire ordering on successful lock
+acquisition prevent these two reorderings.
+\end{answer}
+
+\clearpage
+
+% Two threads + a doubly Linked List = trouble
+\handout{7-10}
+\section*{Problem 4: Answers}
+\noindent Original handout: pages 7--10.\par
+
+\begingroup
+\small
+\medskip
+\begin{answer}
+\noindent\textbf{A. Yes, for every interleaving.}
+T1 inserts 8 between 0 and 10, changing \texttt{0.next} and
+\texttt{10.prev}. T2 walks back from 75 and inserts 27 between 25
+and 30, changing \texttt{25.next} and \texttt{30.prev}. Neither thread
+reads or writes the links the other changes. The result is always
+\[
+  0 \leftrightarrow 8 \leftrightarrow 10 \leftrightarrow 25
+  \leftrightarrow 27 \leftrightarrow 30 \leftrightarrow 75.
+\]
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{B. No. Both threads target the gap between 25 and 30.}
+T1 sets \texttt{27.next = 30} and \texttt{27.prev = 25}, then pauses
+before changing any existing link. T2 completes its insertion, leaving
+$25\leftrightarrow26\leftrightarrow30$. T1 resumes with \texttt{cur} still
+at 25. Its statement \texttt{cur->next->prev = n} now sets
+\texttt{26.prev = 27}. Finally it sets \texttt{25.next = 27}.
+\[
+  \begin{aligned}
+    \text{Following next:}\quad &0 \to 10 \to 25 \to 27 \to 30 \to 75\\
+    \text{Following prev:}\quad &75 \to 30 \to 26 \to 27 \to 25 \to 10 \to 0
+  \end{aligned}
+\]
+The forward traversal skips 26 because \texttt{27.next} still points to 30.
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{C. Deadlock.}
+T1 holds the lock on 25 and waits for 30. T2 holds the lock on 30 and
+waits for 25. Under the 1-2-1 rule, each thread must acquire the second
+lock before releasing the first, so neither can proceed.
+\end{answer}
+
+\begin{answer}
+\noindent\textbf{D. Retry at the current node.}
+Use permanent head and tail sentinels with keys $-\infty$ and $+\infty$
+to cover both ends. Each node has its own lock, initially free.
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize]
+insert_head(head, value):
+    n = new Node(value)
+    cur = head
+    lock(cur)
+    while true:
+        right = cur.next
+        if not trylock(right):
+            unlock(cur)
+            lock(cur)
+            continue
+        if value <= right.value:
+            n.prev = cur
+            n.next = right
+            right.prev = n
+            cur.next = n
+            unlock(right)
+            unlock(cur)
+            return
+        unlock(cur)
+        cur = right                  // This node is still locked.
+\end{lstlisting}
+T1 never blocks on a second lock while holding the first. With no
+deletions, \texttt{cur} remains valid and its key stays below
+\texttt{value}. After relocking 25, for example, T1 rereads
+\texttt{25.next}. If T2 inserted 26, T1 now locks 26, advances to it,
+and inserts 27 between 26 and 30 without returning to the head.
+\end{answer}
+\endgroup
+
+\clearpage
+
+% MSI Coherence Protocol (Another Example)
+\handout{11}
+\section*{Practice Problem 1: Answers}
+\noindent Original handout: page 11.\par
+
+\begin{answer}
+\begin{center}
+\renewcommand{\arraystretch}{1.8}
+\setlength{\tabcolsep}{10pt}
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+Operation & P0 X state & P1 X state & P0 Y state & P1 Y state \\ \hline
+P0 LOAD X  & S [MISS] & I        & I & I        \\ \hline
+P0 LOAD X  & S [HIT]  & I        & I & I        \\ \hline
+P1 STORE Y & S        & I        & I & M [MISS] \\ \hline
+P1 STORE X & I        & M [MISS] & I & M        \\ \hline
+P1 LOAD Y  &          &          &   &          \\ \hline
+P1 STORE Y &          &          &   &          \\ \hline
+P1 LOAD Y  &          &          &   &          \\ \hline
+P0 STORE X &          &          &   &          \\ \hline
+P0 STORE Y &          &          &   &          \\ \hline
+\end{tabular}
+\end{center}
+  \vfill
+\end{answer}
+
+\clearpage
+
+% Angry Students
+\handout{12-13}
+\section*{Practice Problem 2: Answers}
+\noindent Original handout: pages 12--13.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+% Counting Fan Votes
+\handout{14-16}
+\section*{Practice Problem 3: Answers}
+\noindent Original handout: pages 14--16.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+\noindent\textbf{Thread 0}
+  % Write your pseudocode here.
+  \vfill
+
+\noindent\textbf{Thread 1}
+  % Write your pseudocode here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+% Cache Coherence and False Sharing
+\handout{17-19}
+\section*{Practice Problem 4: Answers}
+\noindent Original handout: pages 17--19.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+% Cache Coherence
+\handout{20-23}
+\section*{Practice Problem 5: Answers}
+\noindent Original handout: pages 20--23.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+% Concurrent Linked Lists
+\handout{24-25}
+\section*{Practice Problem 6: Answers}
+\noindent Original handout: pages 24--25.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+% Thinking About AtomicMin
+\handout{26-27}
+\section*{Practice Problem 7: Answers}
+\noindent Original handout: pages 26--27.\par
+
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+% The Eras Tour Comes to Stanford
+\handout{28-32}
+\section*{Practice Problem 8: Answers}
+\noindent Original handout: pages 28--32.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{D}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+% Fine Grained Synchronization
+\handout{33-36}
+\section*{Practice Problem 9: Answers}
+\noindent Original handout: pages 33--36.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{C}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{D}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{E}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+% Tricky Little Graphs
+\handout{37}
+\section*{Practice Problem 10: Answers}
+\noindent Original handout: page 37.\par
+
+\subsection*{Graph A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{Graph B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+% Hash Table Parallelization
+\handout{38-39}
+\section*{Practice Problem 11: Answers}
+\noindent Original handout: pages 38--39.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+% A Concurrent Binary Search Tree
+\handout{40-47}
+\section*{Practice Problem 12: Answers}
+\noindent Original handout: pages 40--47.\par
+
+\subsection*{A}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{B}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{C (a)}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{C (b)}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{D}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\subsection*{E}
+\begin{answer}
+  % Write your answer here.
+  \vfill
+\end{answer}
+
+\clearpage
+
+\end{document}
