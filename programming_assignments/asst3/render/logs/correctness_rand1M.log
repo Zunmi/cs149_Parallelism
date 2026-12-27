@@ -1,0 +1,25 @@
+Rendering to 1024x1024 image
+Loaded scene with 1000000 circles
+Loaded scene with 1000000 circles
+---------------------------------------------------------
+Initializing CUDA for CudaRenderer
+Found 1 CUDA devices
+Device 0: NVIDIA A100-SXM4-80GB
+   SMs:        108
+   Global mem: 81152 MB
+   CUDA Cap:   8.0
+---------------------------------------------------------
+
+Running benchmark, 1 frames, beginning at frame 0 ...
+Dumping frames to logs/output_xxx.ppm
+Copying image data from device
+Wrote image file logs/output_0000.ppm
+Copying image data from device
+***************** Correctness check passed **************************
+Clear:    0.1548 ms
+Advance:  0.0018 ms
+Render:   1506.2070 ms
+Total:    1506.3636 ms
+File IO:  112.9376 ms
+
+Overall:  7.6426 sec (note units are seconds)

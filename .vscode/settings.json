@@ -1,4 +1,7 @@
 {
+  "files.associations": {
+    "*.cu_inl": "cuda-cpp"
+  },
   "latex-workshop.latex.recipes": [
     {
       "name": "latexmk (XeLaTeX)",

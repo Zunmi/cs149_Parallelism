@@ -1,0 +1,30 @@
+Rendering to 1024x1024 image
+Loaded scene with 1000000 circles
+---------------------------------------------------------
+Initializing CUDA for CudaRenderer
+Found 1 CUDA devices
+Device 0: NVIDIA A100-SXM4-80GB
+   SMs:        108
+   Global mem: 81152 MB
+   CUDA Cap:   8.0
+---------------------------------------------------------
+WARNING: You're not running on a fast GPU, please consider using NVIDIA GTX 480, 670 or 780.
+---------------------------------------------------------
+
+Running benchmark, 4 frames, beginning at frame 0 ...
+Dumping frames to logs/output_xxx.ppm
+Copying image data from device
+Wrote image file logs/output_0000.ppm
+Copying image data from device
+Wrote image file logs/output_0001.ppm
+Copying image data from device
+Wrote image file logs/output_0002.ppm
+Copying image data from device
+Wrote image file logs/output_0003.ppm
+Clear:    0.0839 ms
+Advance:  0.0022 ms
+Render:   54.6142 ms
+Total:    54.7003 ms
+File IO:  103.1033 ms
+
+Overall:  0.6312 sec (note units are seconds)
