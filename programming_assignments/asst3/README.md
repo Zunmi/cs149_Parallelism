@@ -278,6 +278,16 @@ Program Options:
   -?  --help                    This message
 ```
 
+**Local A100 check.** The supplied x86-64 reference binary needs `libcudart.so.12` even when CUDA 13 builds the student renderer. On the local machine, the Python 3.10 `cellpose` environment provides that library. Run the following from the repository root in a disposable copy if you want to keep existing results. The checker replaces `render/logs/`, and `-B` rebuilds the renderer from source.
+
+```bash
+conda activate cellpose
+cd programming_assignments/asst3/render
+cuda12_lib="$CONDA_PREFIX/lib/python3.10/site-packages/nvidia/cuda_runtime/lib"
+LD_LIBRARY_PATH="$cuda12_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    make -B check NVCC=/usr/local/cuda/bin/nvcc NVCCFLAGS="-O3 -m64 -arch=sm_80"
+```
+
 **Checker code:** To detect correctness of the program, `render` has a convenient `--check` option. This option runs the sequential version of the reference CPU renderer along with your CUDA renderer and then compares the resulting images to ensure correctness. The time taken by your CUDA renderer implementation is also printed.
 
 We provide a total of eight circle datasets you will be graded on. However, in order to receive full credit, your code must pass all of our correctness-tests. To check the correctness and performance score of your code, run **`./checker.py`** (notice the .py extension) in the `/render` directory. If you run it on the starter code, the program will print a table like the following, along with the results of our entire test set:

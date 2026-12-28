@@ -248,7 +248,7 @@ minimized the slower of the two median p99s. All times are in μs.
 
 The full limit rounds 1.20 times the slower median to whole microseconds.
 The large-image partial limits preserve the ratios in the
-[Trainium2 harness](../asst4-trainium2/part2/test_harness.py#L111-L116).
+[Trainium2 harness](https://github.com/Zunmi/cs149_Parallelism/blob/edc8c294b1e7593cf8eee9ce5c79ee6937e3f9da/programming_assignments/asst4-trainium2/part2/test_harness.py#L111-L116).
 Small images earn all or none of the extra credit per case. Only the
 student p99 determines performance points after correctness passes.
 The limits apply to this local A100 exercise.

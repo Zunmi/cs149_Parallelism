@@ -6,7 +6,7 @@
 
 ## Overview ##
 
-This is the local NVIDIA A100 version of [CS149 Assignment 4](../asst4-trainium2/README.md). The problem order, input sizes, written questions, point allocations, and extra-credit tasks follow the course handout. The kernels use Triton, the profiler records NVIDIA GPU activity, and Part 2 uses fixed latency targets calibrated on an A100-SXM4-80GB.
+This is the local NVIDIA A100 version of [CS149 Assignment 4](https://github.com/Zunmi/cs149_Parallelism/blob/edc8c294b1e7593cf8eee9ce5c79ee6937e3f9da/programming_assignments/asst4-trainium2/README.md). The problem order, input sizes, written questions, point allocations, and extra-credit tasks follow the course handout. The kernels use Triton, the profiler records NVIDIA GPU activity, and Part 2 uses fixed latency targets calibrated on an A100-SXM4-80GB.
 
 In this assignment, you will learn how to implement and optimize kernels for the NVIDIA A100. Its streaming multiprocessors (SMs) have specialized units for matrix arithmetic and fast on-chip storage. The first part introduces the architecture and data movement patterns through vector addition and a matrix transpose kernel. In the second part you will implement a fused convolution and max pooling layer.
 
@@ -294,13 +294,13 @@ matmul_tiled[(M // 64, N // 64)](A, B, C, M, N, K, 64, 64, 32)
 Let’s now turn our focus to the convolution layer. Recall the [convolution operation](https://gfxcourses.stanford.edu/cs149/fall25/lecture/dnninference/slide_26) discussed in class. It involves sliding a filter across an __input feature map__, where at each position the filter interacts with the overlapping input region. In each overlapping region, element-wise multiplications are performed between the filter weights and the input region values. The results of these element-wise multiplications are then added together, producing a single value for the corresponding position in the output feature map. This process captures local spatial patterns and relationships among neighboring features.
 
 <p align="center">
-  <img src="../asst4-trainium2/handout/convolution.png" width=55% height=55%>
+  <img src="handout/convolution.png" width=55% height=55%>
 </p>
 
 The input feature map often consists of multiple channels. For example, an image usually contains three RGB channels (red, green, and blue). In this case, instead of only computing a weighted sum over the 2D spatial region, the convolution computes the weighted sum of both the 2D spatial region and channel depth. The image below depicts an example of a convolution layer being performed on a 32x32 input image with three RGB channels. In the image, a 5x5x3 filter is applied on the 32x32x3 image to produce a 28x28x1 output feature map.
 
 <p align="center">
-  <img src="../asst4-trainium2/handout/cs231n_convolution.png" width=55% height=55%>
+  <img src="handout/cs231n_convolution.png" width=55% height=55%>
   <br>
   <em>Source: CS231N https://cs231n.stanford.edu/slides/2025/lecture_5.pdf </em>
 </p>
@@ -310,7 +310,7 @@ __As seen in the image, each filter produces a single channel of output.__ To ge
 The input and output of the convolution operator can be summarized as follows (ignoring bias for now):
 
 <p align="left">
-  <img src="../asst4-trainium2/handout/conv2d_summary.png" width=50% height=50%>
+  <img src="handout/conv2d_summary.png" width=50% height=50%>
 </p>
 
 Additionally, a [convolution layer](https://pytorch.org/docs/stable/generated/torch.nn.functional.conv2d.html) can take in additional hyper-parameters such as padding and stride in addition to an input feature map, filter weights, and scalar bias. However, we have *simplified the constraints of your convolution* to make implementation easier for you. You need **only to support a stride of 1**, and you do **not have to worry about padding** as we will pad the input feature map for you before it is passed into your kernel.
@@ -322,13 +322,13 @@ Our objective is to map the convolution operator onto the A100's matrix hardware
 **Conv2D:**
 
 <p align="center">
-  <img src="../asst4-trainium2/handout/conv2d_formula.png" width=65% height=65%>
+  <img src="handout/conv2d_formula.png" width=65% height=65%>
 </p>
 
 **Matrix Multiplication:**
 
 <p align="center">
-  <img src="../asst4-trainium2/handout/matmul_formula.png" width=25% height=25%>
+  <img src="handout/matmul_formula.png" width=25% height=25%>
 </p>
 
 In class we discussed how to convert convolution with many filters into a single large matrix multiplication. Here the convolution is a series of matrix products, one per filter position. This lets us work directly with slices of the image.
@@ -337,7 +337,7 @@ In class we discussed how to convert convolution with many filters into a single
 > The lecture's patch matrix has one row for every spatial patch. Here, form just the input tiles you need for the current filter position.
 
 <p align="center">
-  <img src="../asst4-trainium2/handout/conv2d_matmul_diagram.png" width=100% height=100%>
+  <img src="handout/conv2d_matmul_diagram.png" width=100% height=100%>
 </p>
 
 In this approach, the height and width dimensions of the input feature map are flattened into a single dimension, reshaping the input to `(Height × Width) × Input Channels`. This reshaped input is then multiplied by each position of the filters, where `i` and `j` respectively range from `0` to `Filter Height - 1` and from `0` to `Filter Width - 1`. Each filter slice has a shape of `Input Channels × Output Channels`, and the resulting matrix multiplication contracts along the `Input Channels` dimension. To align the input with each filter slice, the input must be shifted by an offset corresponding to the filter’s current position `(i, j)`. The results of these matrix multiplications are accumulated to produce the output tensor.
@@ -371,7 +371,7 @@ Max pooling layers are commonly used in CNNs between successive convolutional la
 A max pooling layer operates similarly to a convolution layer in that it slides a filter spatially over an input feature map. However, instead of computing a weighted sum for each overlapping region, the max pooling layer selects the maximum value from each region and stores it in the output feature map. This operation is applied independently to each channel of the feature map, thus the number of channels remains unchanged. For instance, consider a 4x4 input image with three RGB channels passing through a max pooling layer with a 2x2 filter. The resulting output is a 2x2 image with three RGB channels, showing that the spatial dimensions are reduced by a factor of 2 while the number of channels remains the same.
 
 <p align="center">
-  <img src="../asst4-trainium2/handout/maxpool.png" width=37% height=37%>
+  <img src="handout/maxpool.png" width=37% height=37%>
 </p>
 
 As shown above, a [max pool layer](https://pytorch.org/docs/stable/generated/torch.nn.functional.max_pool2d.html#torch.nn.functional.max_pool2d) typically has separate stride and filter size hyperparameters. Similar to the convolution layer, we have simplified the constraints for the max pooling layer you are required to implement. Instead of defining both parameters, your kernel will use a single parameter, `pool_size`, which corresponds to both the filter size and the stride. The `pool_size` can only be set to either 1 or 2. When `pool_size` is 2, the max pooling operation behaves as shown in the image above. When `pool_size` is 1, the max pooling layer functions as a no-op, producing an output identical to the input. While a `pool_size` of 1 might seem pointless, it actually offers added flexibility for your fused layer, as you will soon see.
@@ -381,7 +381,7 @@ As shown above, a [max pool layer](https://pytorch.org/docs/stable/generated/tor
 You will implement a Triton kernel that combines the convolution, bias addition and optional max pooling into one fused operation.
 
 <p align="center">
-  <img src="../asst4-trainium2/handout/fused_kernel.png" width=95% height=95%>
+  <img src="handout/fused_kernel.png" width=95% height=95%>
 </p>
 
 The diagram above illustrates the calculations your fused kernel would perform on a 6x6 input with a single input channel. The fused kernel performs a standard convolution with one filter and stride of 1. The fused kernel then performs a max pool on the convolution result using a 2x2 pooling filter.
@@ -475,7 +475,7 @@ The [local harness](part2/test_harness.py) compares the unrounded student p99 to
 
 Times above the last applicable limit earn zero for that case. The small images count only toward extra credit. These are local self-study scores. The Trainium2 grader uses its own hardware and NKI submissions.
 
-**Calibration.** A separate four-warp Triton direct convolution used IEEE FP32 or FP16 inputs, FP32 accumulation, bias and optional fused pooling. Each candidate ran five unprofiled p99 trials per pool size on the A100. For each image size and precision, we selected the tile with the lowest worst-case median across the two pool sizes. The full-credit limit is 1.20 times that median, rounded to the nearest microsecond. For large images, we multiplied the rounded limit by the [original grader's ratio](../asst4-trainium2/part2/test_harness.py#L111-L116) of relaxed to full limits (4964/4596 for FP32, 1365/1002 for FP16) and rounded again. The [calibration measurements](REPORT.md#part-2-calibration) are independent of the submitted kernel.
+**Calibration.** A separate four-warp Triton direct convolution used IEEE FP32 or FP16 inputs, FP32 accumulation, bias and optional fused pooling. Each candidate ran five unprofiled p99 trials per pool size on the A100. For each image size and precision, we selected the tile with the lowest worst-case median across the two pool sizes. The full-credit limit is 1.20 times that median, rounded to the nearest microsecond. For large images, we multiplied the rounded limit by the [original grader's ratio](https://github.com/Zunmi/cs149_Parallelism/blob/edc8c294b1e7593cf8eee9ce5c79ee6937e3f9da/programming_assignments/asst4-trainium2/part2/test_harness.py#L111-L116) of relaxed to full limits (4964/4596 for FP32, 1365/1002 for FP16) and rounded again. The [calibration measurements](REPORT.md#part-2-calibration) are independent of the submitted kernel.
 
 **Write Up: 30 Points**
   - Part 1 Questions: 20 Points

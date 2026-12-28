@@ -337,7 +337,7 @@ Note: This problem is a review to double-check your understanding, as it covers 
 4.  _Extra Credit: (up to 2 points)_ Write your own version of the `sqrt` 
  function manually using AVX2 intrinsics. To get credit your 
     implementation should be nearly as fast (or faster) than the binary 
-    produced using ISPC. You may find the [Arm Neon Intrinsics Guide]([https://software.intel.com/sites/landingpage/IntrinsicsGuide/](https://arm-software.github.io/acle/neon_intrinsics/advsimd.html)) 
+    produced using ISPC. You may find the [Arm Neon Intrinsics Guide](https://arm-software.github.io/acle/neon_intrinsics/advsimd.html)
     very helpful.
  
 ## Program 5: BLAS `saxpy` (10 points) ##
